@@ -1,4 +1,11 @@
-"""F-02 공고 수집: 기업들이 공개한 채용 API(Greenhouse Job Board API)에서 국내 개발 공고를 가져옵니다.
+"""F-02 공고 수집: 두 곳에서 국내 개발 공고를 가져옵니다.
+
+1) 기업 채용페이지 공개 API (Greenhouse Job Board API): 쿠팡, 크래프톤, 당근 등
+2) 개발자 채용 사이트 점핏(jumpit.saramin.co.kr)의 공고 목록
+   - 점핏 웹사이트가 목록을 그릴 때 부르는 주소를 그대로 씁니다. 공식 공개 API가 아니고
+     이용약관상 자동 수집이 제한될 수 있어, 팀 결정(2026-12-04)에 따라 수업 데모용으로만 씁니다.
+   - 하루 한 번, 페이지 사이 1초씩 쉬며, 목록만 읽고 상세 페이지는 긁지 않습니다.
+   - JUMPIT_ENABLED=0 이면 끄고, JUMPIT_MAX_PAGES 로 양을 줄일 수 있습니다.
 
 Greenhouse Job Board API는 기업이 자기 채용 공고를 외부에 보여 주라고 공개한 읽기 전용 API라
 채용 사이트를 긁는 것과 달리 약관 문제가 없습니다.
@@ -16,9 +23,9 @@ import os
 import re
 import time
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
-from .skills import extract_skills
+from .skills import extract_skills, normalize_skill
 
 DAY = 24 * 60 * 60
 
@@ -127,25 +134,123 @@ def collect(companies=COMPANIES, now=None, fetch=fetch_board):
     return items, stats
 
 
+JUMPIT_LIST = "https://jumpit-api.saramin.co.kr/api/positions?sort=reg_dt&highlight=false&page={page}"
+JUMPIT_VIEW = "https://jumpit.saramin.co.kr/position/{id}"
+
+
+def fetch_jumpit_page(page):
+    req = urllib.request.Request(JUMPIT_LIST.format(page=page),
+                                 headers={"User-Agent": "moajob-collector/1.0 (student project)"})
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    return (data.get("result") or {}).get("positions") or []
+
+
+def kst_end_of(iso):
+    """'2027-01-02T23:59:59' (KST, 시간대 없음) -> 유닉스 시각."""
+    try:
+        dt = datetime.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return 0
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone(timedelta(hours=9)))
+    return int(dt.timestamp())
+
+
+def jumpit_experience(p):
+    lo, hi = p.get("minCareer") or 0, p.get("maxCareer") or 0
+    if p.get("newcomer") and lo == 0:
+        return "신입" if hi == 0 else f"신입/경력 ~{hi}년"
+    if lo and hi and hi < 20:
+        return f"경력 {lo}~{hi}년"
+    if lo:
+        return f"경력 {lo}년 이상"
+    return "경력무관"
+
+
+def jumpit_to_item(p, now):
+    skills = []
+    for raw in p.get("techStacks") or []:
+        name = normalize_skill(raw)
+        if name not in skills:
+            skills.append(name)
+    expires = 0 if p.get("alwaysOpen") else kst_end_of(p.get("closedAt"))
+    return {
+        "id": f"jumpit#{p['id']}",
+        "source": "점핏",
+        "url": JUMPIT_VIEW.format(id=p["id"]),
+        "title": p.get("title", ""),
+        "company": p.get("companyName", ""),
+        "location": ", ".join(p.get("locations") or []),
+        "jobType": p.get("jobCategory", ""),
+        "experience": jumpit_experience(p),
+        "education": "",
+        "salary": "",
+        "keywords": ",".join(skills),
+        "skills": skills,
+        "postedAt": now,
+        "expiresAt": expires,
+        "collectedAt": now,
+        "ttl": (expires + 7 * DAY) if expires else now + 14 * DAY,
+    }
+
+
+def collect_jumpit(max_pages=30, now=None, fetch=fetch_jumpit_page, pause=1.0):
+    now = int(now if now is not None else time.time())
+    items, seen, pages = [], set(), 0
+    for page in range(1, max_pages + 1):
+        try:
+            positions = fetch(page)
+        except Exception as e:
+            return items, f"error on page {page}: {e} ({len(items)} saved)"
+        pages += 1
+        new = [p for p in positions if p.get("id") not in seen]
+        if not new:
+            break
+        for p in new:
+            seen.add(p["id"])
+            if p.get("closedAt") and not p.get("alwaysOpen") and kst_end_of(p["closedAt"]) < now:
+                continue
+            items.append(jumpit_to_item(p, now))
+        if pause:
+            time.sleep(pause)
+    return items, f"{len(items)} from {pages} pages"
+
+
 def lambda_handler(event, context):
     import boto3
-    from boto3.dynamodb.conditions import Attr
 
     table = boto3.resource("dynamodb").Table(os.environ["TABLE_NAME"])
     items, stats = collect()
+    if os.environ.get("JUMPIT_ENABLED", "1") == "1":
+        jumpit_items, stats["jumpit"] = collect_jumpit(int(os.environ.get("JUMPIT_MAX_PAGES", "30")))
+        items.extend(jumpit_items)
+
+    # 이미 저장된 공고는 처음 수집한 시각(postedAt)과 LLM 분석 결과를 지킵니다
+    existing = {}
+    kwargs = {"ProjectionExpression": "id, postedAt, analyzedAt, #s", "ExpressionAttributeNames": {"#s": "source"}}
+    while True:
+        page = table.scan(**kwargs)
+        for it in page.get("Items", []):
+            existing[it["id"]] = it
+        if "LastEvaluatedKey" not in page:
+            break
+        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+    for item in items:
+        old = existing.get(item["id"])
+        if old and old.get("postedAt") and item["id"].startswith("jumpit#"):
+            item["postedAt"] = int(old["postedAt"])
 
     if os.environ.get("ANALYZE_WITH_LLM") == "1" and os.environ.get("ANTHROPIC_API_KEY"):
         from .analyze import enrich_job
 
         limit = int(os.environ.get("LLM_LIMIT", "20"))
-        known = set()
-        for item in items[: limit * 5]:
-            got = table.get_item(Key={"id": item["id"]}, ProjectionExpression="id, analyzedAt").get("Item")
-            if got and got.get("analyzedAt"):
-                known.add(item["id"])
         done = 0
         for i, item in enumerate(items):
-            if item["id"] in known or done >= limit:
+            # 본문이 있는 공고만(점핏은 목록만 읽어 본문이 없음), 이미 분석한 공고는 건너뜀
+            if done >= limit or not item.get("description"):
+                continue
+            if (existing.get(item["id"]) or {}).get("analyzedAt"):
                 continue
             try:
                 items[i] = enrich_job(item)
@@ -160,11 +265,11 @@ def lambda_handler(event, context):
     # 샘플 공고는 실제 공고가 들어오면 지웁니다
     removed = 0
     if items:
-        scan = table.scan(FilterExpression=Attr("source").eq("sample"), ProjectionExpression="id")
         with table.batch_writer() as batch:
-            for it in scan.get("Items", []):
-                batch.delete_item(Key={"id": it["id"]})
-                removed += 1
+            for key, it in existing.items():
+                if it.get("source") == "sample":
+                    batch.delete_item(Key={"id": key})
+                    removed += 1
 
     result = {"saved": len(items), "removedSamples": removed, "stats": stats}
     print(json.dumps(result, ensure_ascii=False))

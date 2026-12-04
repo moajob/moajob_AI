@@ -186,3 +186,24 @@ def test_collector_survives_one_failing_company():
         return []
     items, stats = collector.collect([{"token": "bad", "name": "x"}, {"token": "ok", "name": "y"}], fetch=fetch)
     assert stats["bad"].startswith("error") and stats["ok"] == "0/0"
+
+
+def test_jumpit_items():
+    from moajob_ai import collector
+    pages = {
+        1: [{"id": 1, "title": "백엔드 개발자", "companyName": "점핏랩", "techStacks": ["Java", "Spring Boot", "MySQL"],
+             "newcomer": True, "minCareer": 0, "maxCareer": 3, "locations": ["서울 강남구"],
+             "alwaysOpen": False, "closedAt": "2026-12-31T23:59:59", "jobCategory": "서버/백엔드"},
+            {"id": 2, "title": "마감된 공고", "companyName": "x", "techStacks": [], "alwaysOpen": False,
+             "closedAt": "2020-01-01T23:59:59"}],
+        2: [{"id": 3, "title": "iOS 개발자", "companyName": "y", "techStacks": ["Swift"], "newcomer": False,
+             "minCareer": 5, "maxCareer": 20, "locations": [], "alwaysOpen": True}],
+        3: [],
+    }
+    items, stat = collector.collect_jumpit(max_pages=10, now=1_796_000_000, fetch=lambda p: pages[p], pause=0)
+    assert [i["id"] for i in items] == ["jumpit#1", "jumpit#3"] and stat == "2 from 3 pages"
+    first = items[0]
+    assert first["skills"] == ["Java", "Spring", "MySQL"] and first["experience"] == "신입/경력 ~3년"
+    assert first["url"] == "https://jumpit.saramin.co.kr/position/1"
+    assert first["expiresAt"] == collector.kst_end_of("2026-12-31T23:59:59")
+    assert items[1]["expiresAt"] == 0 and items[1]["experience"] == "경력 5년 이상"
