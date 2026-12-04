@@ -147,6 +147,27 @@ def test_lambda_get_routes(monkeypatch):
     assert lambda_function.lambda_handler(event, None)["statusCode"] == 404
 
 
+def test_job_detail_route(monkeypatch):
+    jobs = {j["id"]: j for j in load_jobs()}
+    job = next(iter(jobs.values()))
+    stored = dict(job, id="gh#coupang#123")
+    seen = []
+
+    def fake_load_job(job_id):
+        seen.append(job_id)
+        return stored if job_id == stored["id"] else None
+
+    monkeypatch.setattr(lambda_function, "load_job", fake_load_job)
+    event = {"rawPath": "/jobs/gh%23coupang%23123", "requestContext": {"http": {"method": "GET"}}}
+    res = lambda_function.lambda_handler(event, None)
+    assert res["statusCode"] == 200 and seen == ["gh#coupang#123"]
+    body = json.loads(res["body"])
+    assert body["id"] == "gh#coupang#123" and body["title"] == job["title"]
+    assert 0 <= body["fitScore"] <= 100 and "description" in body and "requirements" in body
+    event["rawPath"] = "/jobs/none"
+    assert lambda_function.lambda_handler(event, None)["statusCode"] == 404
+
+
 def test_missing_api_key_is_friendly_error(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setattr(llm, "_client", None)

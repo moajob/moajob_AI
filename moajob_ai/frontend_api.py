@@ -3,6 +3,7 @@
 FE의 src/api/dto.ts 형식에 맞춥니다.
   GET /recommendations  -> RecommendationDto {baseDate, jobs: JobDto[]}   (A6)
   GET /dashboard        -> DashboardDto {userName, newJobCount, todayJobs, closingJobs, targetCompanies}  (A23)
+  GET /jobs/{id}        -> JobDetailDto (JobDto + 본문·자격 요건·우대 사항 등)  (화면 4. 공고 상세)
 
 로그인(F-01)이 아직 없어 DEMO_PROFILE 하나로 추천합니다. BE에 회원 정보가 생기면
 handler에서 로그인 사용자의 profile을 넘겨 주도록 바꾸면 됩니다.
@@ -10,7 +11,7 @@ handler에서 로그인 사용자의 profile을 넘겨 주도록 바꾸면 됩�
 import time
 from datetime import datetime, timedelta, timezone
 
-from .recommend import recommend
+from .recommend import recommend, score_job
 
 KST = timezone(timedelta(hours=9))
 DAY = 24 * 60 * 60
@@ -75,3 +76,21 @@ def dashboard_response(jobs, profile=None, now=None):
         "closingJobs": [to_job_dto(j) for j in closing[:4]],
         "targetCompanies": [],  # 희망 기업(F-07)은 2차 범위
     }
+
+
+def job_detail_response(job, profile=None):
+    """공고 1건 -> FE JobDetailDto. 적합도는 지금 프로필 기준으로 다시 계산합니다."""
+    scored = dict(job, **score_job(profile or DEMO_PROFILE, job))
+    dto = to_job_dto(scored)
+    dto.update({
+        "jobType": job.get("jobType", ""),
+        "education": job.get("education", ""),
+        "salary": job.get("salary", ""),
+        "skills": list(job.get("skills") or []),
+        "description": job.get("description", ""),
+        "requirements": list(job.get("requirements") or []),
+        "preferred": list(job.get("preferred") or []),
+        "postedAt": kst_date(job.get("postedAt")),
+        "collectedAt": kst_date(job.get("collectedAt")),
+    })
+    return dto

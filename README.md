@@ -65,6 +65,7 @@ DynamoDB 테이블, Lambda, API Gateway(HTTP API), 프론트엔드(moajob_FE `fe
 |---|---|
 | `GET /recommendations` | 맞춤 공고 목록 (A6) |
 | `GET /dashboard` | 메인 대시보드 (A23) |
+| `GET /jobs/{id}` | 공고 상세 (화면 4). id의 `#`은 `%23`으로 인코딩 |
 
 로그인(F-01)이 아직 없어 `moajob_ai/frontend_api.py`의 `DEMO_PROFILE`로 추천합니다.
 
