@@ -128,9 +128,45 @@ aws s3api put-bucket-policy --bucket "$BUCKET" --policy "{
   \"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::${BUCKET}/*\"}]}"
 aws s3 website "s3://$BUCKET" --index-document index.html --error-document index.html
 aws s3 sync fe/dist "s3://$BUCKET" --delete --only-show-errors
-SITE_URL="http://${BUCKET}.s3-website-${REGION}.amazonaws.com"
+S3_SITE="${BUCKET}.s3-website-${REGION}.amazonaws.com"
+
+# HTTPS 주소용 CloudFront (브라우저가 http를 막는 경우가 많아서). 처음 만들 때 5분쯤 걸립니다.
+CF_ID=$(aws cloudfront list-distributions \
+  --query "DistributionList.Items[?Comment=='moajob-web'].Id | [0]" --output text)
+if [ "$CF_ID" = "None" ] || [ -z "$CF_ID" ]; then
+  cat > cf.json <<JSON
+{
+  "CallerReference": "moajob-web-$(date +%s)",
+  "Comment": "moajob-web",
+  "Enabled": true,
+  "DefaultRootObject": "index.html",
+  "Origins": {"Quantity": 1, "Items": [{
+    "Id": "s3-website", "DomainName": "${S3_SITE}",
+    "CustomOriginConfig": {"HTTPPort": 80, "HTTPSPort": 443, "OriginProtocolPolicy": "http-only"}
+  }]},
+  "DefaultCacheBehavior": {
+    "TargetOriginId": "s3-website",
+    "ViewerProtocolPolicy": "redirect-to-https",
+    "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6",
+    "AllowedMethods": {"Quantity": 2, "Items": ["GET", "HEAD"]},
+    "Compress": true
+  },
+  "CustomErrorResponses": {"Quantity": 1, "Items": [
+    {"ErrorCode": 404, "ResponsePagePath": "/index.html", "ResponseCode": "200", "ErrorCachingMinTTL": 0}
+  ]},
+  "PriceClass": "PriceClass_200"
+}
+JSON
+  CF_ID=$(aws cloudfront create-distribution --distribution-config file://cf.json \
+    --query Distribution.Id --output text)
+  echo "CloudFront 배포를 만드는 중입니다. 몇 분 뒤부터 HTTPS 주소가 열립니다."
+else
+  aws cloudfront create-invalidation --distribution-id "$CF_ID" --paths '/*' >/dev/null
+fi
+CF_DOMAIN=$(aws cloudfront get-distribution --id "$CF_ID" --query Distribution.DomainName --output text)
+SITE_URL="https://${CF_DOMAIN}"
 
 step "확인"
 curl -s "$API_URL/dashboard" | head -c 300; echo
-printf '\n\033[1;32m완료\033[0m\n  웹사이트: %s\n  API:      %s\n' "$SITE_URL" "$API_URL"
+printf '\n\033[1;32m완료\033[0m\n  웹사이트: %s\n  (S3 원본: http://%s)\n  API:      %s\n' "$SITE_URL" "$S3_SITE" "$API_URL"
 echo "  이력서·포트폴리오 AI는 Lambda $FUNC 환경변수에 ANTHROPIC_API_KEY를 넣어야 켜집니다."
