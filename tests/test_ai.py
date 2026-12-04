@@ -116,3 +116,115 @@ def test_lambda_routes():
     assert lambda_function.lambda_handler({"rawPath": "/ai/nope", "body": "{}"}, None)["statusCode"] == 404
     bad = {"rawPath": "/ai/resume", "body": "{}"}
     assert lambda_function.lambda_handler(bad, None)["statusCode"] == 400
+
+
+def test_frontend_dto_matches_fe_contract():
+    from moajob_ai import frontend_api
+    jobs = load_jobs()
+    now = max(j["postedAt"] for j in jobs)
+    rec = frontend_api.recommendations_response(jobs, now=now)
+    job = rec["jobs"][0]
+    # moajob_FE src/api/dto.ts JobDto 필드
+    for key in ["id", "company", "title", "fitScore", "matchedSkills", "missingSkills",
+                "location", "career", "deadline", "source", "sourceUrl", "saved"]:
+        assert key in job
+    scores = [j["fitScore"] for j in rec["jobs"]]
+    assert scores == sorted(scores, reverse=True)
+    assert len(job["deadline"]) == 10 and job["sourceUrl"] is None  # 샘플 url '#'은 링크로 내보내지 않음
+
+    dash = frontend_api.dashboard_response(jobs, now=now)
+    assert dash["userName"] and len(dash["todayJobs"]) <= 4
+    deadlines = [j["deadline"] for j in dash["closingJobs"]]
+    assert deadlines == sorted(deadlines)
+
+
+def test_lambda_get_routes(monkeypatch):
+    monkeypatch.setattr(lambda_function, "load_jobs", load_jobs)
+    for path in ["/dashboard", "/recommendations"]:
+        event = {"rawPath": path, "requestContext": {"http": {"method": "GET"}}}
+        assert lambda_function.lambda_handler(event, None)["statusCode"] == 200
+    event = {"rawPath": "/ai/resume", "requestContext": {"http": {"method": "GET"}}}
+    assert lambda_function.lambda_handler(event, None)["statusCode"] == 404
+
+
+def test_job_detail_route(monkeypatch):
+    jobs = {j["id"]: j for j in load_jobs()}
+    job = next(iter(jobs.values()))
+    stored = dict(job, id="gh#coupang#123")
+    seen = []
+
+    def fake_load_job(job_id):
+        seen.append(job_id)
+        return stored if job_id == stored["id"] else None
+
+    monkeypatch.setattr(lambda_function, "load_job", fake_load_job)
+    event = {"rawPath": "/jobs/gh%23coupang%23123", "requestContext": {"http": {"method": "GET"}}}
+    res = lambda_function.lambda_handler(event, None)
+    assert res["statusCode"] == 200 and seen == ["gh#coupang#123"]
+    body = json.loads(res["body"])
+    assert body["id"] == "gh#coupang#123" and body["title"] == job["title"]
+    assert 0 <= body["fitScore"] <= 100 and "description" in body and "requirements" in body
+    event["rawPath"] = "/jobs/none"
+    assert lambda_function.lambda_handler(event, None)["statusCode"] == 404
+
+
+def test_missing_api_key_is_friendly_error(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(llm, "_client", None)
+    body = json.dumps({"portfolioText": "x"})
+    res = lambda_function.lambda_handler({"rawPath": "/ai/portfolio", "body": body}, None)
+    assert res["statusCode"] == 502 and "ANTHROPIC_API_KEY" in json.loads(res["body"])["error"]
+
+
+def test_collector_keeps_korean_dev_jobs_only():
+    from moajob_ai import collector
+    raw = [
+        {"id": 1, "title": "Backend Engineer (Java/Spring)", "location": {"name": "Seoul, South Korea"},
+         "absolute_url": "https://example.com/1", "first_published": "2026-12-01T09:00:00+09:00",
+         "content": "&lt;p&gt;5+ years of experience with Java, Spring Boot, MySQL&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Kafka 우대&lt;/li&gt;&lt;/ul&gt;"},
+        {"id": 2, "title": "Backend Engineer", "location": {"name": "Seattle, WA"}, "content": ""},
+        {"id": 3, "title": "Sales Manager", "location": {"name": "Seoul"}, "content": ""},
+        {"id": 4, "title": "신입 데이터 분석가", "location": {"name": "서울"}, "content": "Python, SQL"},
+    ]
+    items, stats = collector.collect([{"token": "acme", "name": "에이크미"}], now=1_800_000_000,
+                                     fetch=lambda token: raw)
+    assert [i["id"] for i in items] == ["gh#acme#1", "gh#acme#4"]
+    assert stats == {"acme": "2/4"}
+    first = items[0]
+    assert first["experience"] == "경력 5년 이상"
+    assert first["skills"][:3] == ["Java", "Spring", "MySQL"]
+    assert "<" not in first["description"] and "Kafka 우대" in first["description"]
+    assert first["expiresAt"] == 0 and first["ttl"] > 1_800_000_000
+    assert items[1]["experience"] == "신입"
+
+
+def test_collector_survives_one_failing_company():
+    from moajob_ai import collector
+
+    def fetch(token):
+        if token == "bad":
+            raise OSError("timeout")
+        return []
+    items, stats = collector.collect([{"token": "bad", "name": "x"}, {"token": "ok", "name": "y"}], fetch=fetch)
+    assert stats["bad"].startswith("error") and stats["ok"] == "0/0"
+
+
+def test_jumpit_items():
+    from moajob_ai import collector
+    pages = {
+        1: [{"id": 1, "title": "백엔드 개발자", "companyName": "점핏랩", "techStacks": ["Java", "Spring Boot", "MySQL"],
+             "newcomer": True, "minCareer": 0, "maxCareer": 3, "locations": ["서울 강남구"],
+             "alwaysOpen": False, "closedAt": "2026-12-31T23:59:59", "jobCategory": "서버/백엔드"},
+            {"id": 2, "title": "마감된 공고", "companyName": "x", "techStacks": [], "alwaysOpen": False,
+             "closedAt": "2020-01-01T23:59:59"}],
+        2: [{"id": 3, "title": "iOS 개발자", "companyName": "y", "techStacks": ["Swift"], "newcomer": False,
+             "minCareer": 5, "maxCareer": 20, "locations": [], "alwaysOpen": True}],
+        3: [],
+    }
+    items, stat = collector.collect_jumpit(max_pages=10, now=1_796_000_000, fetch=lambda p: pages[p], pause=0)
+    assert [i["id"] for i in items] == ["jumpit#1", "jumpit#3"] and stat == "2 from 3 pages"
+    first = items[0]
+    assert first["skills"] == ["Java", "Spring", "MySQL"] and first["experience"] == "신입/경력 ~3년"
+    assert first["url"] == "https://jumpit.saramin.co.kr/position/1"
+    assert first["expiresAt"] == collector.kst_end_of("2026-12-31T23:59:59")
+    assert items[1]["expiresAt"] == 0 and items[1]["experience"] == "경력 5년 이상"

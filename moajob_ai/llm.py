@@ -21,6 +21,8 @@ _client = None
 def get_client():
     global _client
     if _client is None:
+        if not os.environ.get("ANTHROPIC_API_KEY"):
+            raise LLMError("AI 기능이 아직 켜지지 않았습니다. 관리자가 ANTHROPIC_API_KEY를 설정해야 합니다.")
         _client = anthropic.Anthropic()
     return _client
 
