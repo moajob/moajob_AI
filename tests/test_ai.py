@@ -153,3 +153,36 @@ def test_missing_api_key_is_friendly_error(monkeypatch):
     body = json.dumps({"portfolioText": "x"})
     res = lambda_function.lambda_handler({"rawPath": "/ai/portfolio", "body": body}, None)
     assert res["statusCode"] == 502 and "ANTHROPIC_API_KEY" in json.loads(res["body"])["error"]
+
+
+def test_collector_keeps_korean_dev_jobs_only():
+    from moajob_ai import collector
+    raw = [
+        {"id": 1, "title": "Backend Engineer (Java/Spring)", "location": {"name": "Seoul, South Korea"},
+         "absolute_url": "https://example.com/1", "first_published": "2026-12-01T09:00:00+09:00",
+         "content": "&lt;p&gt;5+ years of experience with Java, Spring Boot, MySQL&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Kafka 우대&lt;/li&gt;&lt;/ul&gt;"},
+        {"id": 2, "title": "Backend Engineer", "location": {"name": "Seattle, WA"}, "content": ""},
+        {"id": 3, "title": "Sales Manager", "location": {"name": "Seoul"}, "content": ""},
+        {"id": 4, "title": "신입 데이터 분석가", "location": {"name": "서울"}, "content": "Python, SQL"},
+    ]
+    items, stats = collector.collect([{"token": "acme", "name": "에이크미"}], now=1_800_000_000,
+                                     fetch=lambda token: raw)
+    assert [i["id"] for i in items] == ["gh#acme#1", "gh#acme#4"]
+    assert stats == {"acme": "2/4"}
+    first = items[0]
+    assert first["experience"] == "경력 5년 이상"
+    assert first["skills"][:3] == ["Java", "Spring", "MySQL"]
+    assert "<" not in first["description"] and "Kafka 우대" in first["description"]
+    assert first["expiresAt"] == 0 and first["ttl"] > 1_800_000_000
+    assert items[1]["experience"] == "신입"
+
+
+def test_collector_survives_one_failing_company():
+    from moajob_ai import collector
+
+    def fetch(token):
+        if token == "bad":
+            raise OSError("timeout")
+        return []
+    items, stats = collector.collect([{"token": "bad", "name": "x"}, {"token": "ok", "name": "y"}], fetch=fetch)
+    assert stats["bad"].startswith("error") and stats["ok"] == "0/0"

@@ -13,13 +13,13 @@
 # 바꿀 수 있는 값 (환경변수)
 #   AI_BRANCH  moajob_AI 브랜치 (기본 main)
 #   FE_BRANCH  moajob_FE 브랜치 (기본 feature/frontend-setup)
-#   SEED       1이면 샘플 공고를 넣음 (기본 1)
+#   SEED       1이면 샘플 공고를 넣음 (기본 0, 실제 공고는 수집기 moajob-collector가 넣음)
 set -euo pipefail
 
 REGION="${AWS_REGION:-ap-southeast-2}"
 AI_BRANCH="${AI_BRANCH:-main}"
 FE_BRANCH="${FE_BRANCH:-feature/frontend-setup}"
-SEED="${SEED:-1}"
+SEED="${SEED:-0}"
 export AWS_REGION="$REGION" AWS_DEFAULT_REGION="$REGION" AWS_PAGER=""
 
 TABLE=moajob-jobs
@@ -63,7 +63,7 @@ if ! aws iam get-role --role-name "$ROLE" >/dev/null 2>&1; then
 fi
 aws iam put-role-policy --role-name "$ROLE" --policy-name moajob-dynamodb --policy-document "{
   \"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",
-  \"Action\":[\"dynamodb:Scan\",\"dynamodb:GetItem\",\"dynamodb:Query\",\"dynamodb:PutItem\",\"dynamodb:BatchWriteItem\"],
+  \"Action\":[\"dynamodb:Scan\",\"dynamodb:GetItem\",\"dynamodb:Query\",\"dynamodb:PutItem\",\"dynamodb:BatchWriteItem\",\"dynamodb:DeleteItem\"],
   \"Resource\":\"arn:aws:dynamodb:${REGION}:${ACCOUNT}:table/${TABLE}\"}]}"
 ROLE_ARN=$(aws iam get-role --role-name "$ROLE" --query Role.Arn --output text)
 
@@ -71,7 +71,7 @@ step "3/5 Lambda $FUNC"
 rm -rf build && mkdir build
 python3 -m pip install -q --target build --platform manylinux2014_x86_64 \
   --implementation cp --python-version 3.12 --only-binary=:all: anthropic
-cp -r ai/moajob_ai ai/lambda_function.py build/
+cp -r ai/moajob_ai ai/lambda_function.py ai/collector_function.py build/
 (cd build && zip -qr ../lambda.zip .)
 if aws lambda get-function --function-name "$FUNC" >/dev/null 2>&1; then
   aws lambda update-function-code --function-name "$FUNC" --zip-file fileb://lambda.zip >/dev/null
@@ -93,6 +93,33 @@ else
 fi
 aws lambda wait function-updated --function-name "$FUNC"
 FUNC_ARN=$(aws lambda get-function --function-name "$FUNC" --query Configuration.FunctionArn --output text)
+
+step "3b/5 수집기 Lambda moajob-collector (매일 03:00 KST)"
+COLLECTOR=moajob-collector
+if aws lambda get-function --function-name "$COLLECTOR" >/dev/null 2>&1; then
+  aws lambda update-function-code --function-name "$COLLECTOR" --zip-file fileb://lambda.zip >/dev/null
+  aws lambda wait function-updated --function-name "$COLLECTOR"
+  CENV=$(aws lambda get-function-configuration --function-name "$COLLECTOR" \
+    --query 'Environment.Variables' --output json | python3 -c "
+import json,sys; v=json.load(sys.stdin) or {}; v['TABLE_NAME']='$TABLE'; v.setdefault('ANALYZE_WITH_LLM','1'); print(json.dumps({'Variables':v}))")
+  aws lambda update-function-configuration --function-name "$COLLECTOR" \
+    --timeout 300 --memory-size 512 --environment "$CENV" >/dev/null
+else
+  aws lambda create-function --function-name "$COLLECTOR" --runtime python3.12 \
+    --handler collector_function.lambda_handler --role "$ROLE_ARN" \
+    --zip-file fileb://lambda.zip --timeout 300 --memory-size 512 \
+    --environment "Variables={TABLE_NAME=$TABLE,ANALYZE_WITH_LLM=1}" >/dev/null
+fi
+aws lambda wait function-updated --function-name "$COLLECTOR"
+COLLECTOR_ARN=$(aws lambda get-function --function-name "$COLLECTOR" --query Configuration.FunctionArn --output text)
+RULE_ARN=$(aws events put-rule --name moajob-collect-daily \
+  --schedule-expression "cron(0 18 * * ? *)" --query RuleArn --output text)
+aws events put-targets --rule moajob-collect-daily --targets "Id=collector,Arn=$COLLECTOR_ARN" >/dev/null
+aws lambda add-permission --function-name "$COLLECTOR" --statement-id events-daily \
+  --action lambda:InvokeFunction --principal events.amazonaws.com --source-arn "$RULE_ARN" >/dev/null 2>&1 || true
+echo "지금 한 번 수집합니다..."
+aws lambda invoke --function-name "$COLLECTOR" --cli-read-timeout 310 collect.json >/dev/null
+cat collect.json; echo
 
 step "4/5 API Gateway $API_NAME"
 API_ID=$(aws apigatewayv2 get-apis --query "Items[?Name=='$API_NAME'].ApiId | [0]" --output text)

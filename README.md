@@ -57,7 +57,7 @@ AWS 콘솔 오른쪽 위(또는 왼쪽 아래)의 CloudShell을 열고 아래 �
 curl -sL https://raw.githubusercontent.com/moajob/moajob_AI/main/deploy/deploy.sh | bash
 ```
 
-DynamoDB 테이블, Lambda, API Gateway(HTTP API), 프론트엔드(moajob_FE `feature/frontend-setup` 빌드)용 S3 웹사이트를 만들고 마지막에 주소를 보여 줍니다. 여러 번 실행해도 기존 자원을 업데이트만 합니다. 크롤러가 생기기 전까지는 `samples/sample_jobs.json`을 오늘 날짜 기준으로 옮겨 넣습니다(`SEED=0`이면 건너뜀).
+DynamoDB 테이블, Lambda, API Gateway(HTTP API), 프론트엔드(moajob_FE `feature/frontend-setup` 빌드)용 S3 웹사이트를 만들고 마지막에 주소를 보여 줍니다. 여러 번 실행해도 기존 자원을 업데이트만 합니다. 공고는 수집기 Lambda `moajob-collector`가 매일 03:00(KST)에 모읍니다(`moajob_ai/collector.py`). 쿠팡·크래프톤·당근·몰로코·센드버드가 공개한 채용 API(Greenhouse Job Board API)에서 국내 개발 공고만 가져오며, 기업 목록은 `COMPANIES`에서 바꿉니다. 수집기에도 `ANTHROPIC_API_KEY`를 넣으면 새 공고의 자격 요건·우대 사항을 LLM으로 정리합니다(하루 최대 20건). 샘플 공고가 필요하면 `SEED=1`로 실행합니다.
 
 프론트가 부르는 API(`moajob_FE/src/api/dto.ts` 형식):
 
