@@ -116,3 +116,40 @@ def test_lambda_routes():
     assert lambda_function.lambda_handler({"rawPath": "/ai/nope", "body": "{}"}, None)["statusCode"] == 404
     bad = {"rawPath": "/ai/resume", "body": "{}"}
     assert lambda_function.lambda_handler(bad, None)["statusCode"] == 400
+
+
+def test_frontend_dto_matches_fe_contract():
+    from moajob_ai import frontend_api
+    jobs = load_jobs()
+    now = max(j["postedAt"] for j in jobs)
+    rec = frontend_api.recommendations_response(jobs, now=now)
+    job = rec["jobs"][0]
+    # moajob_FE src/api/dto.ts JobDto 필드
+    for key in ["id", "company", "title", "fitScore", "matchedSkills", "missingSkills",
+                "location", "career", "deadline", "source", "sourceUrl", "saved"]:
+        assert key in job
+    scores = [j["fitScore"] for j in rec["jobs"]]
+    assert scores == sorted(scores, reverse=True)
+    assert len(job["deadline"]) == 10 and job["sourceUrl"] is None  # 샘플 url '#'은 링크로 내보내지 않음
+
+    dash = frontend_api.dashboard_response(jobs, now=now)
+    assert dash["userName"] and len(dash["todayJobs"]) <= 4
+    deadlines = [j["deadline"] for j in dash["closingJobs"]]
+    assert deadlines == sorted(deadlines)
+
+
+def test_lambda_get_routes(monkeypatch):
+    monkeypatch.setattr(lambda_function, "load_jobs", load_jobs)
+    for path in ["/dashboard", "/recommendations"]:
+        event = {"rawPath": path, "requestContext": {"http": {"method": "GET"}}}
+        assert lambda_function.lambda_handler(event, None)["statusCode"] == 200
+    event = {"rawPath": "/ai/resume", "requestContext": {"http": {"method": "GET"}}}
+    assert lambda_function.lambda_handler(event, None)["statusCode"] == 404
+
+
+def test_missing_api_key_is_friendly_error(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(llm, "_client", None)
+    body = json.dumps({"portfolioText": "x"})
+    res = lambda_function.lambda_handler({"rawPath": "/ai/portfolio", "body": body}, None)
+    assert res["statusCode"] == 502 and "ANTHROPIC_API_KEY" in json.loads(res["body"])["error"]
