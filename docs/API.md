@@ -177,6 +177,72 @@ DynamoDB `moajob-jobs`의 한 줄과 같습니다. 백엔드가 공고를 넘길
 - 점수는 1~5. 항목: 프로젝트 설명, 기술 선택 근거, 문제 해결 경험, 문서화 수준.
 - `job`을 넣으면 그 공고 기준으로 평가합니다.
 
+### POST /ai/companies — 희망 기업 준비도 (F-07, 빠름)
+
+대시보드의 희망 기업 카드용입니다. Claude를 부르지 않아 1초 안쪽입니다.
+
+요청
+
+```json
+{"companies": ["당근", "쿠팡"], "profile": {"skills": ["Python", "AWS"], "years": 0}}
+```
+
+| 필드 | 필수 | 설명 |
+|---|---|---|
+| companies | O | 회사 이름 1~10개. "(주)", 띄어쓰기는 무시하고, 이름이 포함되면 같은 회사로 봅니다 (예: "쿠팡" → "쿠팡로지스틱스서비스"도 포함) |
+| profile | O | Profile |
+
+응답
+
+```json
+{
+  "companies": [
+    {
+      "company": "당근",
+      "postingCount": 12,
+      "openPostings": 9,
+      "newPostings": 2,
+      "readiness": 64,
+      "topSkills": [{"name": "AWS", "count": 8, "ratio": 0.67, "have": true}],
+      "missingSkills": ["Kotlin", "Kubernetes"],
+      "sampleJobs": [{"id": "gh#daangn#123", "title": "...", "url": "https://..."}]
+    }
+  ]
+}
+```
+
+- `readiness`: 0~100. 그 회사 공고에서 자주 요구하는 기술(상위 10개)을 요구 빈도로 가중해, 내가 가진 비율
+- `postingCount`는 수집해 둔 과거·현재 공고 수, `openPostings`는 마감 안 된 공고 수, `newPostings`는 최근 7일 공고 수
+- 공고가 없는 회사는 `postingCount: 0`, `readiness: 0`으로 옵니다
+
+### POST /ai/company — 희망 기업 맞춤 준비 계획 (F-07, Claude, 20~40초)
+
+요청
+
+```json
+{"company": "당근", "profile": {"skills": ["Python", "AWS"], "years": 0}, "resumeText": "(선택)", "portfolioText": "(선택)"}
+```
+
+응답: 위 `companies`의 한 항목과 같은 필드에 `plan`이 더해집니다.
+
+```json
+{
+  "company": "당근", "readiness": 64, "topSkills": [], "missingSkills": [], "...": "...",
+  "plan": {
+    "summary": "한 문단 요약",
+    "gaps": [{"skill": "Kotlin", "why": "백엔드 공고 대부분에서 요구", "priority": "high"}],
+    "learningPlan": [{"title": "Kotlin + Spring 기초", "detail": "...", "weeks": 2}],
+    "projectIdeas": ["..."],
+    "resumeTips": ["..."],
+    "portfolioTips": ["..."]
+  }
+}
+```
+
+- `priority`: `high` / `medium` / `low`
+- 공고가 하나도 없는 회사면 400 `{"error": "'회사' 회사의 공고가 아직 없습니다..."}`
+- 공고에 없는 회사 정보(연봉, 문화 등)는 만들어 내지 않습니다.
+
 ### POST /ai/analyze — 공고 정리 (F-02)
 
 수집기용입니다. 백엔드가 직접 부를 일은 보통 없습니다.
@@ -205,4 +271,4 @@ curl http://127.0.0.1:8000/health
 - [ ] Profile 필드 이름을 백엔드 회원 정보와 맞추기 (다르면 AI 쪽에서 맞춰 드립니다)
 - [ ] 이력서 형식: 텍스트로 넘길지, PDF 업로드를 백엔드가 텍스트로 바꿔 줄지
 - [ ] LLM 응답 방식: 120초까지 기다리기 / 작업 id를 받고 나중에 조회하기
-- [ ] 희망 기업 분석(F-07)의 요청·응답 형식 (AI 쪽에서 아직 만드는 중)
+- [ ] 희망 기업 목록을 백엔드가 회원별로 저장 (AI는 회사 이름만 받습니다)

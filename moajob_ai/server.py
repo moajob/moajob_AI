@@ -13,6 +13,8 @@
   POST /ai/recommend     -> 맞춤 공고 (F-03)
   POST /ai/resume        -> 이력서 수정 (F-04, LLM, 수십 초 걸릴 수 있음)
   POST /ai/portfolio     -> 포트폴리오 피드백 (F-05, LLM, 수십 초 걸릴 수 있음)
+  POST /ai/companies     -> 희망 기업 준비도 (F-07, LLM 없음, 빠름)
+  POST /ai/company       -> 희망 기업 준비 계획 (F-07, LLM, 수십 초 걸릴 수 있음)
 
 환경변수: TABLE_NAME, AWS_REGION, ANTHROPIC_API_KEY, (선택) MOAJOB_MODEL, (선택) CORS_ORIGINS
 """
@@ -27,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import store
 from .analyze import enrich_job
+from .company import company_overview, company_plan
 from .frontend_api import dashboard_response, job_detail_response, recommendations_response
 from .llm import LLMError
 from .portfolio import review_portfolio
@@ -79,6 +82,18 @@ class ResumeRequest(BaseModel):
 class PortfolioRequest(BaseModel):
     portfolioText: str = Field(min_length=1)
     job: Job | None = None
+
+
+class CompaniesRequest(BaseModel):
+    companies: list[str] = Field(min_length=1, max_length=10, examples=[["당근", "쿠팡"]])
+    profile: Profile
+
+
+class CompanyRequest(BaseModel):
+    company: str = Field(min_length=1, examples=["당근"])
+    profile: Profile
+    resumeText: str = ""
+    portfolioText: str = ""
 
 
 # ---------- 에러 응답: Lambda와 같은 {"error": "..."} 모양 ----------
@@ -152,3 +167,15 @@ def resume(req: ResumeRequest):
 @app.post("/ai/portfolio", tags=["AI"])
 def portfolio(req: PortfolioRequest):
     return review_portfolio(req.portfolioText, req.job)
+
+
+@app.post("/ai/companies", tags=["AI"])
+def companies(req: CompaniesRequest):
+    jobs = store.load_jobs()
+    profile = req.profile.model_dump()
+    return {"companies": [company_overview(c, profile, jobs) for c in req.companies]}
+
+
+@app.post("/ai/company", tags=["AI"])
+def company(req: CompanyRequest):
+    return company_plan(req.company, req.profile.model_dump(), store.load_jobs(), req.resumeText, req.portfolioText)
