@@ -41,11 +41,21 @@ COMPANIES = [
 DEV_TITLE = re.compile(
     r"engineer|developer|개발|엔지니어|programmer|프로그래머|data scien|데이터|machine learning|"
     r"\bml\b|\bai\b|backend|frontend|front-end|back-end|full.?stack|ios|android|devops|\bsre\b|"
-    r"infra|security|보안|qa|research scientist|architect",
+    r"infra|security|보안|\bqa\b|research scientist|architect",
     re.I,
 )
 KOREA = re.compile(r"korea|seoul|서울|한국|pangyo|판교|seongnam|성남|busan|부산|대한민국|south korea", re.I)
+# 제목에 개발 직군 말이 있어도 빼는 직무 (Sales Engineer도 영업)
 NOT_DEV = re.compile(r"sales|marketing|recruit|account manager|영업|마케팅|채용 담당|legal|finance", re.I)
+# 운영·기획·관리 직무. 단, 제목에 엔지니어·개발자·과학자 같은 말이 같이 있으면 개발 직군으로 봅니다.
+# 예) 빼기: "데이터 분석 및 운영개선 담당자", "상품 데이터 운영 PMO", "Program Manager", "Security GRC"
+#     남기기: "Security Engineer", "Data Scientist", "HR Technology Architect"
+NON_DEV_ROLE = re.compile(
+    r"담당자|운영|\bpmo\b|program manager|project manager|product manager|\bpm\b|business development|"
+    r"strategy|investment|\bgrc\b|\brisk\b|물리보안|물류센터|운송|compliance|operations",
+    re.I,
+)
+STRONG_DEV = re.compile(r"engineer|developer|개발|엔지니어|programmer|프로그래머|scientist|architect|연구원", re.I)
 
 
 def fetch_board(token):
@@ -115,7 +125,9 @@ def to_item(company, job, now):
 def is_target(job):
     title = job.get("title", "")
     loc = (job.get("location") or {}).get("name", "")
-    return bool(DEV_TITLE.search(title)) and not NOT_DEV.search(title) and bool(KOREA.search(loc))
+    if not DEV_TITLE.search(title) or NOT_DEV.search(title) or not KOREA.search(loc):
+        return False
+    return not (NON_DEV_ROLE.search(title) and not STRONG_DEV.search(title))
 
 
 def collect(companies=COMPANIES, now=None, fetch=fetch_board):
@@ -217,6 +229,16 @@ def collect_jumpit(max_pages=30, now=None, fetch=fetch_jumpit_page, pause=1.0):
     return items, f"{len(items)} from {pages} pages"
 
 
+def stale_board_ids(existing_ids, items, stats):
+    """이번 수집에서 성공한 기업(gh#<token>#)의 기존 공고 중 이번 결과에 없는 id."""
+    fresh = {i["id"] for i in items}
+    ok = {t for t, v in stats.items() if t != "jumpit" and not str(v).startswith("error")}
+    return {
+        key for key in existing_ids
+        if key.startswith("gh#") and key.split("#")[1] in ok and key not in fresh
+    }
+
+
 def lambda_handler(event, context):
     import boto3
 
@@ -262,15 +284,16 @@ def lambda_handler(event, context):
         for item in items:
             batch.put_item(Item=item)
 
-    # 샘플 공고는 실제 공고가 들어오면 지웁니다
-    removed = 0
+    # 샘플 공고는 실제 공고가 들어오면 지웁니다.
+    # 기업 채용페이지 공고는 이번에 그 기업을 제대로 읽었는데 없으면(내려갔거나 필터에서 빠짐) 바로 지웁니다.
+    removed, stale = 0, stale_board_ids(existing, items, stats)
     if items:
         with table.batch_writer() as batch:
             for key, it in existing.items():
-                if it.get("source") == "sample":
+                if it.get("source") == "sample" or key in stale:
                     batch.delete_item(Key={"id": key})
                     removed += 1
 
-    result = {"saved": len(items), "removedSamples": removed, "stats": stats}
+    result = {"saved": len(items), "removed": removed, "stats": stats}
     print(json.dumps(result, ensure_ascii=False))
     return result

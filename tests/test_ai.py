@@ -228,3 +228,35 @@ def test_jumpit_items():
     assert first["url"] == "https://jumpit.saramin.co.kr/position/1"
     assert first["expiresAt"] == collector.kst_end_of("2026-12-31T23:59:59")
     assert items[1]["expiresAt"] == 0 and items[1]["experience"] == "경력 5년 이상"
+
+
+def test_collector_drops_ops_roles_but_keeps_engineers():
+    from moajob_ai import collector
+    seoul = {"name": "Seoul, South Korea"}
+    titles = {
+        "[쿠팡] 이츠 카탈로그 데이터 분석 및 운영개선 담당자 (SQL/자동화) - 주니어": False,
+        "[쿠팡로지스틱스서비스] 밀크런 운송 관리 및 데이터 분석 담당자 모집": False,
+        "[쿠팡] 이커머스 상품 데이터 및 운영 PMO (Senior / 영어 가능자)": False,
+        "[쿠팡] Senior Program Manager (카탈로그 품질 및 데이터 분석)": False,
+        "Principal, Risk (Security GRC)": False,
+        "[CNTD Dept.] AI Investment & Strategy Analyst (7년 이상)": False,
+        "[쿠팡풀필먼트서비스] 물류센터 물리보안 담당자 (인천 30센터)": False,
+        "[AI Frontier Div.] AI Business Development (10년 이상)": False,
+        "Senior Staff security engineer": True,
+        "Staff Data Scientist - Fraud Strategy": True,
+        "[Coupang] Principal, HR Technology Architect": True,
+        "Software Engineer, Machine Learning - 검색 (품질)": True,
+        "Data Analytics Engineer - 데이터 가치화": True,
+        "[AI Research Div.] ML Infrastructure Engineer (5년 이하)": True,
+        "신입 데이터 분석가": True,
+        "Quarterly Planner": False,
+    }
+    for title, keep in titles.items():
+        assert collector.is_target({"title": title, "location": seoul}) is keep, title
+
+
+def test_collector_removes_stale_board_jobs():
+    from moajob_ai import collector
+    existing = ["gh#acme#1", "gh#acme#2", "gh#down#9", "jumpit#5"]
+    stale = collector.stale_board_ids(existing, [{"id": "gh#acme#1"}], {"acme": "1/3", "down": "error: 500", "jumpit": "1"})
+    assert stale == {"gh#acme#2"}  # 실패한 기업(down)과 점핏은 건드리지 않음
