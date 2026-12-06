@@ -1,12 +1,13 @@
 """F-05 포트폴리오 피드백.
 
-입력: 포트폴리오 텍스트(README, 노션 내보내기 등), 선택으로 목표 공고
+입력: 포트폴리오 텍스트(README, 노션 내보내기 등) 또는 GitHub 저장소 링크, 선택으로 목표 공고
 처리: 프로젝트 설명, 기술 선택 근거, 문제 해결 경험, 문서화 수준을 1~5점으로 평가
 출력: 항목별 점수와 강점, 보완점, 수정 제안
 
-링크(GitHub, 노션)를 직접 긁어오는 일은 BE에서 텍스트로 바꿔 넘겨 주는 것으로 나눴습니다.
+GitHub 링크는 README를 직접 가져옵니다 (github.py). 노션 등 다른 링크는 텍스트로 바꿔 넘겨 주세요.
 """
 from . import llm
+from .github import fetch_readme
 from .resume import _job_summary
 
 CRITERIA = {
@@ -63,7 +64,14 @@ SCHEMA = {
 }
 
 
-def review_portfolio(portfolio_text, job=None, client=None):
+def review_portfolio(portfolio_text="", job=None, client=None, portfolio_url=""):
+    source = None
+    if portfolio_url:
+        readme = fetch_readme(portfolio_url)
+        source = readme["repo"]
+        portfolio_text = (portfolio_text + "\n\n" if portfolio_text else "") + readme["text"]
+    if not (portfolio_text or "").strip():
+        raise ValueError("portfolioText 나 portfolioUrl 중 하나는 있어야 합니다.")
     user = "<portfolio>\n" + portfolio_text + "\n</portfolio>\n\n"
     if job:
         user += "<target_job>\n" + _job_summary(job) + "\n</target_job>\n\n"
@@ -72,4 +80,6 @@ def review_portfolio(portfolio_text, job=None, client=None):
     # 스키마로는 1~5 범위를 강제할 수 없어 여기서 맞춥니다.
     for item in result["scores"].values():
         item["score"] = max(1, min(5, int(item["score"])))
+    if source:
+        result["source"] = source
     return result

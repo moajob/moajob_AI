@@ -8,15 +8,21 @@ profile 형식 (BE의 내 정보와 맞추면 됩니다)
     "skills": ["Python", "AWS", ...],
     "years": 0,                       # 경력 연차, 신입은 0
     "desired_roles": ["백엔드", "AI"],  # 제목에 포함되는지로 판단
-    "locations": ["서울", "경기"]
+    "locations": ["서울", "경기"],
+    "wish_companies": ["당근", "토스"]  # (선택) 희망 기업. F-07 연계: 이 회사 공고를 우선 추천
   }
+
+희망 기업 공고는 정렬할 때만 WISH_BONUS 점을 더해 위로 올리고 wishCompany: true 를 붙입니다.
+화면에 보이는 score(적합도)는 그대로 둡니다.
 """
 import re
 import time
 
+from .company import _norm
 from .skills import job_skills, normalize_skill
 
 WEIGHTS = {"skills": 60, "experience": 20, "role": 10, "location": 10}
+WISH_BONUS = 15  # 희망 기업 공고를 정렬에서 올리는 정도 (적합도가 아주 낮은 공고까지 맨 위로 오지는 않게)
 
 
 def experience_fit(requirement, years):
@@ -74,12 +80,16 @@ def score_job(profile, job):
 def recommend(profile, jobs, limit=20, now=None):
     """마감되지 않은 공고를 적합도 순으로 정렬해 돌려줍니다. 각 항목은 공고 + 점수 정보입니다."""
     now = int(now if now is not None else time.time())
+    wishes = [_norm(c) for c in profile.get("wish_companies") or [] if _norm(c)]
     results = []
     for job in jobs:
         expires = job.get("expiresAt") or 0
         if expires and expires < now:
             continue  # 기획안 F-02 예외: 마감된 공고는 추천 제외
-        results.append({**job, **score_job(profile, job)})
-    # 점수가 같으면 마감이 가까운 공고를 먼저
-    results.sort(key=lambda j: (-j["score"], j.get("expiresAt") or float("inf")))
+        company = _norm(job.get("company"))
+        wish = bool(company) and any(w in company for w in wishes)
+        results.append({**job, **score_job(profile, job), "wishCompany": wish})
+    # 희망 기업은 WISH_BONUS만큼 올리고, 점수가 같으면 마감이 가까운 공고를 먼저
+    results.sort(key=lambda j: (-(j["score"] + (WISH_BONUS if j["wishCompany"] else 0)),
+                                j.get("expiresAt") or float("inf")))
     return results[:limit]

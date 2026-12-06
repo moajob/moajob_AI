@@ -15,13 +15,14 @@
   POST /ai/portfolio     -> 포트폴리오 피드백 (F-05, LLM, 수십 초 걸릴 수 있음)
   POST /ai/companies     -> 희망 기업 준비도 (F-07, LLM 없음, 빠름)
   POST /ai/company       -> 희망 기업 준비 계획 (F-07, LLM, 수십 초 걸릴 수 있음)
+  POST /ai/extract-text  -> 이력서·포트폴리오 파일(PDF, docx, hwp, txt)에서 글 뽑기 (F-01, multipart)
 
-환경변수: TABLE_NAME, AWS_REGION, ANTHROPIC_API_KEY, (선택) MOAJOB_MODEL, (선택) CORS_ORIGINS
+환경변수: TABLE_NAME, AWS_REGION, ANTHROPIC_API_KEY, (선택) MOAJOB_MODEL, (선택) CORS_ORIGINS, (선택) GITHUB_TOKEN
 """
 import os
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, File, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -30,6 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import store
 from .analyze import enrich_job
 from .company import company_overview, company_plan
+from .extract import MAX_BYTES, extract_text
 from .frontend_api import dashboard_response, job_detail_response, recommendations_response
 from .llm import LLMError
 from .portfolio import review_portfolio
@@ -58,6 +60,8 @@ class Profile(BaseModel):
     years: int = Field(0, description="경력 연수. 신입은 0")
     desired_roles: list[str] = Field(default_factory=list, examples=[["백엔드", "AI"]])
     locations: list[str] = Field(default_factory=list, examples=[["서울"]])
+    wish_companies: list[str] = Field(default_factory=list, examples=[["당근"]],
+                                      description="희망 기업. 추천에서 이 회사 공고를 위로 올립니다")
 
 
 Job = dict[str, Any]  # 공고 한 건. 수집기·DynamoDB 필드를 그대로 받습니다.
@@ -80,7 +84,9 @@ class ResumeRequest(BaseModel):
 
 
 class PortfolioRequest(BaseModel):
-    portfolioText: str = Field(min_length=1)
+    portfolioText: str = Field("", description="portfolioText와 portfolioUrl 중 하나는 꼭 넣기")
+    portfolioUrl: str = Field("", examples=["https://github.com/moajob/moajob_AI"],
+                              description="공개 GitHub 저장소 주소. README를 읽어 평가합니다")
     job: Job | None = None
 
 
@@ -166,7 +172,7 @@ def resume(req: ResumeRequest):
 
 @app.post("/ai/portfolio", tags=["AI"])
 def portfolio(req: PortfolioRequest):
-    return review_portfolio(req.portfolioText, req.job)
+    return review_portfolio(req.portfolioText, req.job, portfolio_url=req.portfolioUrl)
 
 
 @app.post("/ai/companies", tags=["AI"])
@@ -179,3 +185,9 @@ def companies(req: CompaniesRequest):
 @app.post("/ai/company", tags=["AI"])
 def company(req: CompanyRequest):
     return company_plan(req.company, req.profile.model_dump(), store.load_jobs(), req.resumeText, req.portfolioText)
+
+
+@app.post("/ai/extract-text", tags=["AI"])
+def extract(file: UploadFile = File(description="PDF, Word(.docx), 한글(.hwp), .txt, .md / 10MB 이하")):
+    data = file.file.read(MAX_BYTES + 1)
+    return extract_text(file.filename or "", data)
