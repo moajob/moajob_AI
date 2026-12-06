@@ -92,3 +92,15 @@ def test_company_routes(client, monkeypatch):
     monkeypatch.setattr(server, "company_plan", lambda c, p, jobs, r, pf: {"company": c, "plan": {}, "resume": r})
     r = client.post("/ai/company", json={"company": "당근", "profile": {"skills": []}, "resumeText": "이력서"})
     assert r.status_code == 200 and r.json() == {"company": "당근", "plan": {}, "resume": "이력서"}
+
+
+def test_extract_text_upload(client):
+    res = client.post("/ai/extract-text", files={"file": ("이력서.txt", "Python 백엔드".encode(), "text/plain")})
+    assert res.status_code == 200 and res.json()["text"] == "Python 백엔드"
+    res = client.post("/ai/extract-text", files={"file": ("a.png", b"\x89PNG", "image/png")})
+    assert res.status_code == 400 and "지원하지 않는" in res.json()["error"]
+
+
+def test_portfolio_needs_text_or_url(client):
+    res = client.post("/ai/portfolio", json={})
+    assert res.status_code == 400

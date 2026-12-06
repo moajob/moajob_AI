@@ -9,17 +9,21 @@
   POST /ai/portfolio  {"portfolioText": "...", "job": {...}(선택)}   -> 포트폴리오 피드백 (F-05)
   POST /ai/companies  {"companies": ["당근", ...], "profile": {...}}        -> 희망 기업 준비도 (F-07, 빠름)
   POST /ai/company    {"company": "당근", "profile": {...}, "resumeText"(선택), "portfolioText"(선택)} -> 희망 기업 준비 계획 (F-07, LLM)
+  POST /ai/extract-text {"filename": "이력서.pdf", "fileBase64": "..."}  -> 파일에서 글 뽑기 (F-01)
 
 환경변수
   TABLE_NAME        : 공고 DynamoDB 테이블 (추천에서 사용, 수집기와 같은 테이블)
   ANTHROPIC_API_KEY : 이력서·포트폴리오 기능에서 사용
   MOAJOB_MODEL      : (선택) 모델 바꾸기
 """
+import base64
+import binascii
 import json
 from urllib.parse import unquote
 
 from moajob_ai.analyze import enrich_job
 from moajob_ai.company import company_overview, company_plan
+from moajob_ai.extract import extract_text
 from moajob_ai.frontend_api import dashboard_response, job_detail_response, recommendations_response
 from moajob_ai.llm import LLMError
 from moajob_ai.portfolio import review_portfolio
@@ -64,13 +68,20 @@ def handle(method, path, body):
     if path.endswith("/resume"):
         return tailor_resume(body["job"], body["profile"], body["resumeText"])
     if path.endswith("/portfolio"):
-        return review_portfolio(body["portfolioText"], body.get("job"))
+        return review_portfolio(body.get("portfolioText", ""), body.get("job"),
+                                 portfolio_url=body.get("portfolioUrl", ""))
     if path.endswith("/companies"):
         jobs = load_jobs()
         return {"companies": [company_overview(c, body["profile"], jobs) for c in body["companies"]]}
     if path.endswith("/company"):
         return company_plan(body["company"], body["profile"], load_jobs(),
                             body.get("resumeText", ""), body.get("portfolioText", ""))
+    if path.endswith("/extract-text"):
+        try:
+            data = base64.b64decode(body["fileBase64"], validate=True)
+        except binascii.Error:
+            raise ValueError("fileBase64 가 올바른 base64가 아닙니다.")
+        return extract_text(body.get("filename", ""), data)
     raise NotFound(path)
 
 

@@ -1,2 +1,4 @@
 anthropic>=2.17.0
 boto3
+pypdf>=5.0
+olefile>=0.47

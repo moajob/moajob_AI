@@ -42,6 +42,7 @@
 | years | int | | 경력 연수. 신입은 0 |
 | desired_roles | string[] | | 희망 직무. 예: `["백엔드", "AI"]` |
 | locations | string[] | | 희망 지역. 예: `["서울", "경기"]` |
+| wish_companies | string[] | | 희망 기업. 예: `["당근", "토스"]`. 추천에서 이 회사 공고를 위로 올립니다 (F-07 연계) |
 
 다른 필드를 더 넣어도 됩니다 (무시하지 않고 이력서 수정 때 참고 자료로 씁니다).
 
@@ -114,7 +115,8 @@ DynamoDB `moajob-jobs`의 한 줄과 같습니다. 백엔드가 공고를 넘길
 ```
 
 - `score`: 0~100 적합도 (기술 60, 경력 20, 직무 10, 지역 10)
-- 마감된 공고는 빠지고, 점수 높은 순 → 마감 가까운 순으로 정렬됩니다.
+- `wishCompany`: 희망 기업(`wish_companies`) 공고면 `true`. 화면에 "희망 기업" 표시를 달 때 쓰세요.
+- 마감된 공고는 빠지고, 점수 높은 순 → 마감 가까운 순으로 정렬됩니다. 희망 기업 공고는 정렬할 때만 15점을 더해 위로 올립니다 (`score` 값은 그대로).
 - Claude를 부르지 않아 빠릅니다 (1초 안쪽).
 
 ### POST /ai/resume — 공고 맞춤 이력서 수정 (F-04, Claude, 수십 초)
@@ -158,6 +160,18 @@ DynamoDB `moajob-jobs`의 한 줄과 같습니다. 백엔드가 공고를 넘길
 {"portfolioText": "포트폴리오 본문 (README 등)", "job": {"...": "목표 공고 (선택)"}}
 ```
 
+또는 GitHub 링크만 넘겨도 됩니다. 공개 저장소의 README를 읽어 평가합니다.
+
+```json
+{"portfolioUrl": "https://github.com/아이디/저장소"}
+```
+
+| 필드 | 필수 | 설명 |
+|---|---|---|
+| portfolioText | 둘 중 하나 | 포트폴리오 본문. 노션은 텍스트로 내보내 넣어 주세요 |
+| portfolioUrl | 둘 중 하나 | 공개 GitHub 저장소 주소. `https://github.com/아이디`만 주면 프로필 README를 읽습니다. 둘 다 주면 합쳐서 봅니다 |
+| job | | 목표 공고 |
+
 응답
 
 ```json
@@ -176,6 +190,28 @@ DynamoDB `moajob-jobs`의 한 줄과 같습니다. 백엔드가 공고를 넘길
 
 - 점수는 1~5. 항목: 프로젝트 설명, 기술 선택 근거, 문제 해결 경험, 문서화 수준.
 - `job`을 넣으면 그 공고 기준으로 평가합니다.
+- `portfolioUrl`을 썼으면 응답에 `"source": "아이디/저장소"`가 붙습니다.
+- 비공개 저장소·없는 주소면 400. GitHub는 서버 하나당 시간당 60번까지 무료로 읽을 수 있습니다 (더 필요하면 `GITHUB_TOKEN` 환경변수).
+
+### POST /ai/extract-text — 이력서·포트폴리오 파일에서 글 뽑기 (F-01, 빠름)
+
+사용자가 올린 파일을 텍스트로 바꿉니다. 나온 `text`를 `/ai/resume`의 `resumeText`, `/ai/portfolio`의 `portfolioText`에 그대로 넣으면 됩니다.
+
+요청: `multipart/form-data`, 필드 이름 `file`
+
+```bash
+curl -F "file=@이력서.pdf" http://127.0.0.1:8000/ai/extract-text
+```
+
+응답
+
+```json
+{"filename": "이력서.pdf", "type": "pdf", "text": "뽑은 글", "chars": 2310, "truncated": false}
+```
+
+- 지원 형식: PDF, Word(.docx), 한글(.hwp), .txt, .md. 10MB 이하.
+- `text`는 30,000자까지 자릅니다 (`truncated: true`).
+- 400이 나는 경우: 지원하지 않는 형식(.doc, .hwpx, 이미지), 스캔한 이미지 PDF(글자가 없음), 암호 걸린 파일. 사용자에게는 `error` 문구를 그대로 보여 주면 됩니다.
 
 ### POST /ai/companies — 희망 기업 준비도 (F-07, 빠름)
 
@@ -269,6 +305,6 @@ curl http://127.0.0.1:8000/health
 ## 6. 정해야 할 것 (백엔드 ↔ AI)
 
 - [ ] Profile 필드 이름을 백엔드 회원 정보와 맞추기 (다르면 AI 쪽에서 맞춰 드립니다)
-- [ ] 이력서 형식: 텍스트로 넘길지, PDF 업로드를 백엔드가 텍스트로 바꿔 줄지
+- [x] 이력서 형식: 파일은 `/ai/extract-text`로 텍스트로 바꾼 뒤 넘기기
 - [ ] LLM 응답 방식: 120초까지 기다리기 / 작업 id를 받고 나중에 조회하기
 - [ ] 희망 기업 목록을 백엔드가 회원별로 저장 (AI는 회사 이름만 받습니다)

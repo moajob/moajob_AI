@@ -70,7 +70,7 @@ ROLE_ARN=$(aws iam get-role --role-name "$ROLE" --query Role.Arn --output text)
 step "3/5 Lambda $FUNC"
 rm -rf build && mkdir build
 python3 -m pip install -q --target build --platform manylinux2014_x86_64 \
-  --implementation cp --python-version 3.12 --only-binary=:all: anthropic
+  --implementation cp --python-version 3.12 --only-binary=:all: anthropic pypdf olefile
 cp -r ai/moajob_ai ai/lambda_function.py ai/collector_function.py build/
 (cd build && zip -qr ../lambda.zip .)
 if aws lambda get-function --function-name "$FUNC" >/dev/null 2>&1; then
