@@ -8,8 +8,9 @@
 | F-03 맞춤 공고 추천 (적합도 점수, 일치·부족 기술) | `moajob_ai/recommend.py` | 안 씀 |
 | F-04 공고 맞춤 이력서 수정 | `moajob_ai/resume.py` | 씀 |
 | F-05 포트폴리오 피드백 | `moajob_ai/portfolio.py` | 씀 |
+| F-07 희망 기업 맞춤 설계 | `moajob_ai/company.py` | 준비 계획만 씀 |
 
-F-07(희망 기업 맞춤 설계)은 2차 범위라 아직 넣지 않았습니다. `recommend.py`의 부족 기술 계산을 기업별 공고에 모아 쓰면 됩니다.
+F-07(희망 기업 맞춤 설계)은 기업별 공고의 요구 기술을 모아 준비도를 계산하고(LLM 없음), 원하면 Claude로 준비 계획을 세웁니다.
 
 ## 구조
 
@@ -109,6 +110,8 @@ curl http://127.0.0.1:8000/health   # {"status":"ok","llm":true} 이면 성공
 | `POST /ai/recommend` | `{"profile": {...}, "limit": 20}` | 로그인 사용자의 내 정보로 추천 |
 | `POST /ai/resume` | `{"job": {...}, "profile": {...}, "resumeText": "..."}` | LLM, 수십 초 걸릴 수 있음 |
 | `POST /ai/portfolio` | `{"portfolioText": "...", "job": {...}}` | LLM, `job`은 선택 |
+| `POST /ai/companies` | `{"companies": ["당근"], "profile": {...}}` | 희망 기업 준비도, 빠름 |
+| `POST /ai/company` | `{"company": "당근", "profile": {...}}` | 희망 기업 준비 계획, LLM |
 | `POST /ai/analyze` | `{"jobs": [크롤링 원본, ...]}` | 수집기용 |
 | `GET /recommendations`, `/dashboard`, `/jobs/{id}` | | 프론트 화면용 (지금 Lambda와 같은 응답) |
 

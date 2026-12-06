@@ -80,3 +80,15 @@ def test_resume_passes_profile_dict(client, monkeypatch):
     body = {"job": {"title": "백엔드"}, "profile": {"name": "한울", "skills": ["Python"]}, "resumeText": "이력서"}
     assert client.post("/ai/resume", json=body).json() == {"tailoredResume": "이력서"}
     assert seen["profile"]["name"] == "한울" and seen["profile"]["skills"] == ["Python"]
+
+
+def test_company_routes(client, monkeypatch):
+    from moajob_ai import company as company_mod
+
+    r = client.post("/ai/companies", json={"companies": ["없는회사"], "profile": {"skills": ["Python"]}})
+    assert r.status_code == 200 and r.json()["companies"][0]["postingCount"] == 0
+    assert client.post("/ai/companies", json={"companies": [], "profile": {}}).status_code == 400
+
+    monkeypatch.setattr(server, "company_plan", lambda c, p, jobs, r, pf: {"company": c, "plan": {}, "resume": r})
+    r = client.post("/ai/company", json={"company": "당근", "profile": {"skills": []}, "resumeText": "이력서"})
+    assert r.status_code == 200 and r.json() == {"company": "당근", "plan": {}, "resume": "이력서"}
