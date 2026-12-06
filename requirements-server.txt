@@ -1,0 +1,4 @@
+# EC2에서 FastAPI 서버로 띄울 때 쓰는 패키지 (Lambda 배포에는 들어가지 않습니다)
+-r requirements.txt
+fastapi>=0.115
+uvicorn[standard]>=0.30

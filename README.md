@@ -69,11 +69,58 @@ DynamoDB 테이블, Lambda, API Gateway(HTTP API), 프론트엔드(moajob_FE `fe
 
 로그인(F-01)이 아직 없어 `moajob_ai/frontend_api.py`의 `DEMO_PROFILE`로 추천합니다.
 
+## EC2에서 FastAPI 서버로 띄우기 (백엔드 담당)
+
+AI 기능을 FastAPI 서버(`moajob_ai/server.py`)로도 띄울 수 있습니다. 경로와 응답은 Lambda와 같아서, 부르는 쪽은 주소만 바꾸면 됩니다.
+
+```
+프론트 (S3 + CloudFront)
+   ↓
+백엔드 서버 (EC2) ──내부 호출──▶ AI 서버 (FastAPI, 같은 EC2의 8000번 포트) ──▶ Anthropic API
+                                     └─ DynamoDB moajob-jobs (공고 조회)
+```
+
+### 1. EC2 준비
+
+- **IAM 역할**: EC2 인스턴스에 `moajob-jobs` 테이블을 읽는 권한(`dynamodb:Scan`, `dynamodb:GetItem`)이 있는 역할을 붙입니다. 액세스 키를 서버에 넣지 않아도 됩니다.
+- **보안 그룹**: 8000번 포트는 **열지 않습니다.** 백엔드가 같은 EC2 안에서 `http://127.0.0.1:8000`으로 부릅니다.
+
+### 2. Docker로 실행
+
+```bash
+git clone -b feat/fastapi-server https://github.com/moajob/moajob_AI.git && cd moajob_AI
+docker build -t moajob-ai .
+docker run -d --name moajob-ai --restart unless-stopped -p 127.0.0.1:8000:8000 \
+  -e TABLE_NAME=moajob-jobs \
+  -e AWS_REGION=ap-southeast-2 \
+  -e ANTHROPIC_API_KEY='여기에 키' \
+  moajob-ai
+curl http://127.0.0.1:8000/health   # {"status":"ok","llm":true} 이면 성공
+```
+
+- API 키는 코드나 저장소에 넣지 않고 위처럼 실행할 때만 넣습니다.
+- 코드를 바꾼 뒤에는 `git pull` → `docker build` → `docker rm -f moajob-ai` → 위 `docker run`을 다시 합니다.
+- Docker 없이 띄우려면: `pip install -r requirements-server.txt` 후 `uvicorn moajob_ai.server:app --host 127.0.0.1 --port 8000 --workers 2`
+
+### 3. 백엔드에서 부르기
+
+| 경로 | 요청 | 비고 |
+|---|---|---|
+| `POST /ai/recommend` | `{"profile": {...}, "limit": 20}` | 로그인 사용자의 내 정보로 추천 |
+| `POST /ai/resume` | `{"job": {...}, "profile": {...}, "resumeText": "..."}` | LLM, 수십 초 걸릴 수 있음 |
+| `POST /ai/portfolio` | `{"portfolioText": "...", "job": {...}}` | LLM, `job`은 선택 |
+| `POST /ai/analyze` | `{"jobs": [크롤링 원본, ...]}` | 수집기용 |
+| `GET /recommendations`, `/dashboard`, `/jobs/{id}` | | 프론트 화면용 (지금 Lambda와 같은 응답) |
+
+- 정확한 요청·응답 형식은 서버를 띄운 뒤 `http://127.0.0.1:8000/docs`에서 보고 바로 시험해 볼 수 있습니다. EC2 밖에서 보려면 `ssh -L 8000:127.0.0.1:8000 ec2-user@<EC2 주소>`로 연결한 뒤 내 PC 브라우저에서 같은 주소를 엽니다.
+- 에러는 모두 `{"error": "메시지"}` 모양입니다. 400은 요청 형식 오류, 404는 없는 공고, 502는 AI 호출 실패(키 없음, 거절 등)입니다.
+- **시간 제한**: 이력서 수정·포트폴리오 피드백은 30초 넘게 걸릴 수 있습니다. 백엔드의 HTTP 클라이언트 타임아웃을 120초 정도로 두고, EC2 앞에 로드밸런서(ALB)가 있으면 유휴 제한 시간(기본 60초)도 늘려 주세요.
+
 ## 실행
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest -q          # API 키 없이 도는 테스트
+python -m pytest -q          # API 키 없이 도는 테스트 (Lambda와 FastAPI 서버 둘 다)
 ```
 
 LLM 기능을 실제로 부르려면 `ANTHROPIC_API_KEY`가 필요합니다(Lambda 환경변수). 모델은 기본 `claude-opus-5-5`이고 `MOAJOB_MODEL`로 바꿀 수 있습니다.

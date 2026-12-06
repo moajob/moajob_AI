@@ -14,9 +14,7 @@
   MOAJOB_MODEL      : (선택) 모델 바꾸기
 """
 import json
-import os
 from urllib.parse import unquote
-from decimal import Decimal
 
 from moajob_ai.analyze import enrich_job
 from moajob_ai.frontend_api import dashboard_response, job_detail_response, recommendations_response
@@ -24,6 +22,7 @@ from moajob_ai.llm import LLMError
 from moajob_ai.portfolio import review_portfolio
 from moajob_ai.recommend import recommend
 from moajob_ai.resume import tailor_resume
+from moajob_ai.store import load_job, load_jobs  # noqa: F401 (테스트에서 바꿔 끼움)
 
 
 class NotFound(Exception):
@@ -34,36 +33,6 @@ HEADERS = {
     "Content-Type": "application/json; charset=utf-8",
     "Access-Control-Allow-Origin": "*",
 }
-
-
-def _plain(value):
-    if isinstance(value, Decimal):
-        return int(value)
-    return value
-
-
-def load_jobs():
-    import boto3  # 추천 경로에서만 필요
-
-    table = boto3.resource("dynamodb").Table(os.environ["TABLE_NAME"])
-    items, kwargs = [], {}
-    while True:
-        page = table.scan(**kwargs)
-        items.extend(page.get("Items", []))
-        if "LastEvaluatedKey" not in page:
-            break
-        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
-    return [{k: _plain(v) for k, v in it.items() if k != "ttl"} for it in items]
-
-
-def load_job(job_id):
-    import boto3
-
-    table = boto3.resource("dynamodb").Table(os.environ["TABLE_NAME"])
-    item = table.get_item(Key={"id": job_id}).get("Item")
-    if not item:
-        return None
-    return {k: _plain(v) for k, v in item.items() if k != "ttl"}
 
 
 def _reply(status, body):
