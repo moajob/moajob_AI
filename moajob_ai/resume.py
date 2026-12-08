@@ -46,13 +46,19 @@ SCHEMA = {
 
 
 def _job_summary(job):
+    """공고 요약. 원본 공고(experience)와 GET /jobs/{id} 응답(career) 둘 다 받습니다.
+
+    백엔드는 GET /jobs/{id} 로 받은 공고를 그대로 /ai/resume, /ai/portfolio 의 job 으로 넘깁니다.
+    """
     fields = [
         ("회사", job.get("company")),
         ("공고 제목", job.get("title")),
         ("기술 스택", ", ".join(job_skills(job))),
-        ("경력 조건", job.get("experience")),
+        ("경력 조건", job.get("experience") or job.get("career")),
         ("학력", job.get("education")),
         ("근무지", job.get("location")),
+        ("자격 요건", "; ".join(job.get("requirements") or [])),
+        ("우대 사항", "; ".join(job.get("preferred") or [])),
         ("상세 내용", job.get("description")),  # 수집기가 상세 요강을 저장하면 함께 씁니다
     ]
     return "\n".join(f"{k}: {v}" for k, v in fields if v)

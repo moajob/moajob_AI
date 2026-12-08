@@ -26,7 +26,7 @@ from fastapi import FastAPI, File, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from . import store
 from .analyze import enrich_job
@@ -62,6 +62,14 @@ class Profile(BaseModel):
     locations: list[str] = Field(default_factory=list, examples=[["서울"]])
     wish_companies: list[str] = Field(default_factory=list, examples=[["당근"]],
                                       description="희망 기업. 추천에서 이 회사 공고를 위로 올립니다")
+
+    @field_validator("name", "skills", "years", "desired_roles", "locations", "wish_companies", mode="before")
+    @classmethod
+    def _null_is_empty(cls, value, info):
+        """백엔드가 빈 값을 null로 보내도 400이 아니라 빈 값으로 받습니다."""
+        if value is None:
+            return {"name": "", "years": 0}.get(info.field_name, [])
+        return value
 
 
 Job = dict[str, Any]  # 공고 한 건. 수집기·DynamoDB 필드를 그대로 받습니다.
