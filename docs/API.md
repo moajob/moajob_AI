@@ -302,7 +302,15 @@ curl http://127.0.0.1:8000/health
 - 메모리: t3.micro(1GB)에서 백엔드와 같이 띄우면 빠듯할 수 있습니다. 부족하면 t3.small을 고려해 주세요.
 - 코드 업데이트: `git pull && docker build -t moajob-ai . && docker rm -f moajob-ai` 후 위 `docker run`을 다시 실행.
 
-## 6. 정해야 할 것 (백엔드 ↔ AI)
+## 6. 백엔드 연결 기준 (moajob_BE, 2026-12-07 명세)
+
+- 백엔드는 `deploy/docker-compose.yml`에서 이 저장소를 `ai` 서비스로 빌드하고 `http://ai:8000`으로 부릅니다. AI 서버 포트는 밖으로 열지 않습니다.
+- 백엔드가 읽는 필드는 `tests/test_be_contract.py`가 그대로 확인합니다. 응답 필드 이름·타입을 바꾸면 이 테스트가 깨지니, 바꾸기 전에 백엔드와 맞춰 주세요.
+- 백엔드는 `GET /jobs/{id}` 응답을 그대로 `/ai/resume`, `/ai/portfolio`의 `job`으로 넘깁니다. AI는 원본 공고(`experience`)와 이 응답(`career`) 둘 다 받습니다.
+- Profile 값이 `null`이어도 빈 값으로 받습니다.
+- 사용자 입력 때문에 처리할 수 없으면(읽을 수 없는 파일, 공고 없는 회사, 비공개 GitHub) 400 `{"error": "..."}`. 백엔드는 이 문구를 사용자에게 그대로 보여 줍니다. 그 밖의 실패는 백엔드에서 502로 바뀝니다.
+
+## 7. 정해야 할 것 (백엔드 ↔ AI)
 
 - [ ] Profile 필드 이름을 백엔드 회원 정보와 맞추기 (다르면 AI 쪽에서 맞춰 드립니다)
 - [x] 이력서 형식: 파일은 `/ai/extract-text`로 텍스트로 바꾼 뒤 넘기기
