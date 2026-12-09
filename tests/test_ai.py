@@ -260,3 +260,36 @@ def test_collector_removes_stale_board_jobs():
     existing = ["gh#acme#1", "gh#acme#2", "gh#down#9", "jumpit#5"]
     stale = collector.stale_board_ids(existing, [{"id": "gh#acme#1"}], {"acme": "1/3", "down": "error: 500", "jumpit": "1"})
     assert stale == {"gh#acme#2"}  # 실패한 기업(down)과 점핏은 건드리지 않음
+
+
+def test_score_does_not_reward_jobs_listing_few_skills():
+    """요구 기술을 1개만 적은 공고가, 여러 개를 맞힌 공고보다 높게 나오면 안 됩니다 (배포 테스트에서 46점 vs 90점)."""
+    profile = {"skills": ["Python", "AWS", "Docker"], "years": 0}
+    base = {"title": "개발자", "experience": "신입", "location": "서울"}
+    one = recommend.score_job(profile, dict(base, keywords="Python"))
+    many = recommend.score_job(profile, dict(base, keywords="Python,AWS,Docker,Kubernetes,Linux,Go,Java"))
+    assert many["score"] > one["score"]
+
+
+def test_role_and_location_match_english_postings():
+    profile = {"skills": ["Python"], "years": 0, "desired_roles": ["백엔드"], "locations": ["서울"]}
+    base = {"experience": "경력무관", "keywords": "Python"}
+    en = recommend.score_job(profile, dict(base, title="Staff Backend Engineer", location="Seoul, South Korea"))
+    ko = recommend.score_job(profile, dict(base, title="백엔드 개발자", location="서울 강남구"))
+    other = recommend.score_job(profile, dict(base, title="Security Engineer", location="SEOUL"))
+    assert en["score"] == ko["score"]
+    assert other["score"] == en["score"] - recommend.WEIGHTS["role"]
+    assert recommend.location_match(["경기"], "판교")
+    assert recommend.role_match(["AI"], "Machine Learning Engineer")
+    assert not recommend.role_match(["AI"], "Maintenance Manager")
+
+
+def test_jobs_without_skills_rank_below_matching_jobs():
+    profile = {"skills": ["Python"], "years": 0}
+    base = {"title": "담당자", "experience": "신입", "location": "서울"}
+    none = recommend.score_job(profile, dict(base, title="HR 담당자"))
+    match = recommend.score_job(profile, dict(base, keywords="Python,Django,AWS"))
+    assert match["score"] > none["score"]
+    # 내 기술이 비어 있으면 모든 공고가 같은 기술 점수
+    empty = {"skills": [], "years": 0}
+    assert recommend.score_job(empty, base)["score"] == recommend.score_job(empty, dict(base, keywords="Go"))["score"]
